@@ -1882,9 +1882,9 @@ function rear(id,paint=-1){
  if(id===63&&paint<0)formulaFinish(p,w,h);
  if(id===20)p.drawImage(img,202,202,18,32,225-x,202-y,65,32);
  if(paint>=0){
- const lensBoxes=id===63?[]:rearLampBoxes(id);try{let map=p.getImageData(0,0,w,h),rgb=parseInt(paints[paint].slice(1),16),d=map.data;
+ const lensBoxes=id===63?[]:rearLampBoxes(id),signals=id===63?[]:rearSignalParts(id,rear(id));try{let map=p.getImageData(0,0,w,h),rgb=parseInt(paints[paint].slice(1),16),d=map.data;
  for(let j=0;j<h*.91;j++)for(let i=0;i<w;i++){let a=(j*w+i)*4,R=d[a],G=d[a+1],B=d[a+2],light=(Math.max(R,G,B)*.7+Math.min(R,G,B)*.3)/180;
- if(!d[a+3]||light<.27||j<h*.42&&B>R*1.14||rearLensPixel(lensBoxes,i,j,R,G,B)||j>h*.37&&j<h*.77&&R>G*1.7&&R>210&&(i<w*.22||i>w*.78))continue;
+ if(!d[a+3]||light<.27||j<h*.42&&B>R*1.14||rearLensPixel(lensBoxes,i,j,R,G,B)||signalLensPixel(signals,i,j)||j>h*.37&&j<h*.77&&R>G*1.7&&R>210&&(i<w*.22||i>w*.78))continue;
  for(let q=0;q<3;q++)d[a+q]=(rgb>>(16-q*8)&255)*Math.min(1,light)+Math.max(0,light-1)*370}
  p.putImageData(map,0,0)}catch{}
  }
@@ -1938,9 +1938,11 @@ function plateImage(id,player=false){const tag=player?azNum(id):stockNum(id);
 }
 rearDetails.push([657,584,218,52,738,796,60,68]);
 /* Rear tread: keep animated pixels connected to the tire's lower silhouette. */
-const rearTreadCache=new WeakMap(),rearLampCache=new Map();
+const rearTreadCache=new WeakMap(),rearLampCache=new Map(),rearSignalCache=new Map();
 function rollingRadius(id){const cls=fleet[id][1];return id===63?.36:cls==='suv'?.385:cls==='classic'?.31:cls==='sport'?.337:cls==='ev'?.35:.325}
 function rearLampBoxes(id){
+ // E30: amber indicators at the outer edges, red stop lights inside, reverse lights next to the plate.
+ if(id===0)return [{x:56,y:143,w:43,h:33},{x:265,y:143,w:43,h:33}];
  const [sx,sy,X,Y]=rearCoords[id],sw=X-sx+1,sh=Y-sy+1,[,,,,lx,ly,lw,lh]=rearDetails[id];
  const x=clamp(lx-sx,0,sw-1),y=clamp(ly-sy,0,sh-1),w=clamp(lw,1,sw-x),h=clamp(lh,1,sh-y);
  return [{x,y,w,h},{x:Math.max(0,sw-x-w),y,w,h}];
@@ -1949,16 +1951,53 @@ function rearLensPixel(boxes,x,y,r,g,b){
  if(r<=65||r<=g*1.23||r<=b*1.13)return false;
  for(const a of boxes)if(x>=a.x-2&&x<a.x+a.w+2&&y>=a.y-2&&y<a.y+a.h+2)return true;return false;
 }
+function rearSignalParts(id,img){
+ if(id===63||!img||img===fallback)return [];
+ if(rearSignalCache.has(id))return rearSignalCache.get(id);
+ const W=img.width,H=img.height,parts=[];
+ try{
+ const src=img.getContext('2d').getImageData(0,0,W,H).data;
+ const amber=(r,g,b)=>r>105&&g>55&&g/r>.39&&g/r<.92&&g>b*1.24&&r>b*1.5;
+ const red=(r,g,b)=>r>60&&r>g*1.18&&r>b*1.07;
+ for(const [side,base] of rearLampBoxes(id).entries()){
+  // Use a known dedicated lens on the E30; for other sprites, illuminate only pixels inside the measured lamp.
+  const box=id===0?{x:side?311:29,y:144,w:24,h:31}:{x:base.x+(side?Math.floor(base.w*.64):0),y:base.y,w:Math.max(1,Math.ceil(base.w*.36)),h:base.h};
+  const {x,y,w,h}=box,lit=canvas(w,h),dark=canvas(w,h),lp=lit.getContext('2d'),dp=dark.getContext('2d'),a=lp.createImageData(w,h),b=dp.createImageData(w,h),bits=new Uint8Array(w*h);
+  let orange=0,reds=0;
+  for(let j=0;j<h;j++)for(let i=0;i<w;i++){const k=((y+j)*W+x+i)*4;if(x+i>=W||y+j>=H||src[k+3]<121)continue;if(amber(src[k],src[k+1],src[k+2]))orange++;if(red(src[k],src[k+1],src[k+2]))reds++}
+  const dedicated=id===0||(orange>=Math.max(4,w*h*.11)&&orange>=reds*.30);let pixels=0;
+  for(let j=0;j<h;j++)for(let i=0;i<w;i++){
+   const k=((y+j)*W+x+i)*4,q=(j*w+i)*4,r=src[k],g=src[k+1],v=src[k+2];
+   if(x+i>=W||y+j>=H||src[k+3]<121||!(dedicated?amber(r,g,v):red(r,g,v)))continue;
+   bits[j*w+i]=1;pixels++;a.data[q]=255;a.data[q+1]=Math.min(229,145+g*.39);a.data[q+2]=Math.min(115,25+v*.46);a.data[q+3]=240;
+   if(dedicated){b.data[q]=Math.round(r*.52);b.data[q+1]=Math.round(g*.50);b.data[q+2]=Math.round(v*.47);b.data[q+3]=255}
+  }
+  lp.putImageData(a,0,0);dp.putImageData(b,0,0);parts.push({...box,lit,dark,bits,pixels,dedicated});
+ }
+ }catch{return []}
+ rearSignalCache.set(id,parts);return parts;
+}
+function signalLensPixel(parts,x,y,dedicatedOnly=false){
+ return parts.some(b=>(!dedicatedOnly||b.dedicated)&&x>=b.x&&x<b.x+b.w&&y>=b.y&&y<b.y+b.h&&b.bits[(y-b.y)*b.w+x-b.x]);
+}
+function paintRearSignals(p,id,w,h,signal,blink){
+ const img=rear(id),sx=w/img.width,sy=h/img.height,parts=rearSignalParts(id,img);
+ for(let side=0;side<parts.length;side++){
+  const b=parts[side],on=blink&&(signal===2||signal===(side?1:-1));
+  if(!b.pixels||(!on&&!b.dedicated))continue;
+  p.save();p.imageSmoothingEnabled=false;p.drawImage(on?b.lit:b.dark,b.x*sx-w/2,b.y*sy-h,b.w*sx,b.h*sy);p.restore();
+ }
+}
 function rearLampParts(id,img){
  if(rearLampCache.has(id))return rearLampCache.get(id);
- const boxes=rearLampBoxes(id),w=img.width,h=img.height,parts=[];
+ const boxes=rearLampBoxes(id),w=img.width,h=img.height,parts=[],signals=rearSignalParts(id,img);
  try{
  const src=img.getContext('2d').getImageData(0,0,w,h).data;
  for(const box of boxes){
   const c=canvas(box.w,box.h),p=c.getContext('2d'),m=p.createImageData(box.w,box.h);let pixels=0;
   for(let y=0;y<box.h;y++)for(let x=0;x<box.w;x++){
    const i=((box.y+y)*w+box.x+x)*4,j=(y*box.w+x)*4,r=src[i],g=src[i+1],b=src[i+2];
-   if(src[i+3]>120&&r>52&&r>g*1.18&&r>b*1.07){m.data[j]=255;m.data[j+1]=74;m.data[j+2]=45;m.data[j+3]=Math.min(235,100+r*.52);pixels++}
+   if(src[i+3]>120&&r>52&&r>g*1.18&&r>b*1.07&&!signalLensPixel(signals,box.x+x,box.y+y,true)){m.data[j]=255;m.data[j+1]=74;m.data[j+2]=45;m.data[j+3]=Math.min(235,100+r*.52);pixels++}
   }
   p.putImageData(m,0,0);parts.push({...box,mask:c,pixels})
  }
@@ -2044,16 +2083,6 @@ function rearBody(id,img,x,y,w,braking,player=false,spin=0,speed=0){
  if(player&&S.shadow===2&&drive.env===1){P.save();P.globalAlpha=.045;P.scale(1,-.29);P.drawImage(img,-w/2,-h,w,h);P.restore()}
  P.save();P.imageSmoothingEnabled=false;P.drawImage(img,-w/2,-h,w,h);P.restore();
  if(img===fallback){P.restore();return}if(player||w>=45)rearTread(P,img,w,h,player?drive.spin:spin,id,player?drive.v:speed);
- if(player&&signalOn(drive)){
-  for(const side of [-1,1]){
-   if(drive.signal!==2&&drive.signal!==side)continue;
-   if(id===63)continue;
-   const box=rearLampBoxes(id)[side<0?0:1],x=(box.x+box.w*(side<0?.24:.76))*scale-w/2,y=(box.y+box.h*.56)*scale-h;
-   const sw=Math.max(1.5,Math.min(box.w*.31*scale,w*.036)),sh=Math.max(1,Math.min(box.h*.45*scale,h*.025));
-   glow(P,x,y,w*.055,'#ffac1850');P.fillStyle='#ffc44d';
-   P.fillRect(x-sw/2,y-sh/2,sw,sh)
-  }
- }
  if(id===63){
   // The single rear rain light replaces the road-car plate and brake lamps.
   const active=drive.env===1||drive.env===2||braking;
@@ -2072,6 +2101,7 @@ function rearBody(id,img,x,y,w,braking,player=false,spin=0,speed=0){
  if(w>=15){
   const darkness=Math.max(dim,lit());
   paintRearLamps(P,id,w,h,braking,darkness);
+  paintRearSignals(P,id,w,h,player?drive.signal:0,player&&signalOn(drive));
   if(player&&dim>0&&S.fx){
    P.save();P.globalCompositeOperation='screen';P.globalAlpha=dim*(.62+.2*Math.sin(drive.dist*.8));
    glow(P,-w*.28,-h*.86,w*.32,'#3adfff8c');glow(P,w*.28,-h*.86,w*.32,'#ffc68077');P.restore()
@@ -3195,7 +3225,7 @@ function startDrive(trialId){stopPreview();
  note(fleet[id][0]+'  ·  '+specLine(id));beep(88,.4,.2,'triangle')
 }
 function setSignal(value){
- if(!drive)return;
+ if(!drive||drive.id===63||![-1,1,2].includes(value))return;
  drive.signal=drive.signal===value?0:value;
  drive.signalTime=time;
  drive.lastUI=-1
@@ -3209,13 +3239,15 @@ function setupRoad(){
  '<div id="extras"><button id="cycle" data-act="cycle" aria-label="'+t('cycle')+'">'+im('sun')+'<b></b></button><button data-act="pump" id="pumpBtn" aria-label="'+t(ev()?'recharge':'refill')+'">'+im('pump')+'<b></b></button></div>'+
  '<div id="shifter"><button data-act="shift:-1">−</button><button data-act="shift:1">+</button></div><div id="pedals"><button class="braking" aria-label="'+t('stop')+'"></button><button class="gas" aria-label="'+t('gas')+'"></button></div><div id="flash"></div>';
  const signals=[[-1,'←',loc('Sol siqnal','Левый поворот','Sol sinyal','Left signal')],[2,'△',loc('Avariya işıqları','Аварийная сигнализация','Dörtlü','Hazards')],[1,'→',loc('Sağ siqnal','Правый поворот','Sağ sinyal','Right signal')]];
- route.insertAdjacentHTML('beforeend','<div id="signals">'+signals.map(([key,label,title])=>'<button data-act="signal:'+key+'" aria-label="'+title+'" aria-pressed="false">'+label+'</button>').join('')+'</div>');
+ const signalHTML='<div id="signals">'+signals.map(([key,label,title])=>'<button data-act="signal:'+key+'" aria-label="'+title+'" aria-pressed="false">'+label+'</button>').join('')+'</div>';
  if(!d.trial){
   $('instrument').insertAdjacentHTML('beforeend','<div id="cleanRun"><span>'+loc('Təmiz sürüş','Без столкновений','Temiz sürüş','Clean drive')+'</span><b id="cleanDistance"></b></div>');
  }else{
   $('pumpBtn').hidden=true;
   route.insertAdjacentHTML('beforeend','<div id="trialStats"><strong>'+fleet[d.id][0]+'</strong><span>'+p.unit+' · '+p.hp+' '+t('hp')+'</span><b id="run100"></b></div>')
  }
+ $('instrument').insertAdjacentHTML('beforeend',signalHTML);
+ if(d.id===63)$('signals').hidden=true;
  if(p.gears<2)$('round').disabled=true;
  route.classList.toggle('manual',d.manual);
  icons(route);d.lastUI=-1;
@@ -3261,7 +3293,7 @@ function drawMeter(d){
 }
 function speedometer(d){
  const lights=$('signals');
- lights.classList.toggle('lit',signalOn(d));
+ lights.dataset.signal=String(d.signal);lights.classList.toggle('lit',signalOn(d));
  for(const el of lights.children){
   const active=Number(el.dataset.act.split(':')[1])===d.signal;
   if(el.getAttribute('aria-pressed')!==String(active))el.setAttribute('aria-pressed',String(active))
@@ -5879,4 +5911,16 @@ body[data-control-size="2"] #game.driving #pedals button{min-width:54px;width:54
 </script><script>save();update();resize();showSplash();requestAnimationFrame(tick)</script></body></html><style>
 #game.driving #instrument{scale:.86;transform-origin:top center}
 @media(min-width:800px){#game.driving #pedals button{width:48px!important;min-width:48px!important;height:66px!important;min-height:66px!important}#game.driving #pedals button.gas{height:82px!important;min-height:82px!important}}
+</style>
+<style>
+/* Signal switches are part of the dashboard, not laid over the car or pedals. */
+#game.driving #instrument #signals{display:flex;position:relative;inset:auto;transform:none;gap:4px;margin-top:4px;z-index:5;pointer-events:auto}
+#game.driving #instrument #signals[hidden]{display:none}
+#game.driving #instrument #signals button{box-sizing:border-box;width:52px;height:52px;min-width:52px;min-height:52px;border:2px solid #52738b;border-radius:5px;background:#142a39e8;color:#d5eee5;font:bold 26px Inter;box-shadow:inset 0 0 0 1px #0e1927;touch-action:manipulation}
+#game.driving #instrument #signals button:nth-child(2){color:#ff8b81;border-color:#a55458;background:#382935}
+#game.driving #instrument #signals button[aria-pressed=true]{border-color:#81e9aa;color:#81e9aa}
+#game.driving #instrument #signals.lit button[aria-pressed=true],#game.driving #instrument #signals.lit[data-signal="2"] button:not(:nth-child(2)){background:#19664d;color:#e2ffeb;border-color:#8bf6ad;box-shadow:0 0 8px #74cf9470}
+#game.driving #instrument #signals button:nth-child(2)[aria-pressed=true]{color:#ffaaa0;border-color:#ff8377}
+#game.driving #instrument #signals.lit button:nth-child(2)[aria-pressed=true]{background:#bf382f;color:white;border-color:#ffc2ad;box-shadow:0 0 8px #ff644b90}
+@media(min-aspect-ratio:11/10){#game.driving #instrument #signals{position:absolute;top:0;left:calc(100% + 10px);margin-top:0}}
 </style>
